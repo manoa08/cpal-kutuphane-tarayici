@@ -106,6 +106,15 @@ async function loadAll() {
   render();
 }
 
+function esc(v) {
+  return String(v || "")
+    .replace(/&/g, "&")
+    .replace(/</g, "<")
+    .replace(/>/g, ">")
+    .replace(/"/g, """)
+    .replace(/'/g, "'");
+}
+
 function render() {
   document.getElementById("totalCount").textContent = rows.length;
   const tb = document.getElementById("tbody");
@@ -122,8 +131,6 @@ function render() {
     </tr>
   `).join("");
 }
-
-function esc(v) { return String(v || "").replace(/[&<>"']/g, m => ({'&':'&','<':'<','>':'>','"':'"',"'":'''}[m])); }
 
 async function resizeToJpegBase64(file, maxSide = 1600) {
   const img = await createImageBitmap(file);
@@ -164,6 +171,10 @@ Sadece geçerli JSON döndür.`;
       }
     );
     const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data?.error?.message || `HTTP ${res.status}`);
+    }
+
     const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
     const match = text.match(/\{[\s\S]*\}/);
     if (!match) throw new Error("JSON ayrıştırılamadı");
