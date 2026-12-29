@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kütüphane 2900+ Stabil Tarayıcı</title>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 12px; background: #f1f5f9; color: #0f172a; }
+    .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: #0f172a; color: #fff; padding: 12px 14px; border-radius: 12px; margin-bottom: 12px; }
+    .bar strong { font-size: 16px; margin-right: auto; }
+    .card { background: #fff; padding: 14px; border-radius: 12px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    label { display: block; font-size: 12px; color: #475569; margin-top: 8px; }
+    input { width: 100%; box-sizing: border-box; padding: 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 15px; }
+    button { padding: 12px 14px; border: 0; border-radius: 10px; font-size: 15px; font-weight: 600; cursor: pointer; }
+    .primary { background: #2563eb; color: #fff; width: 100%; margin-top: 10px; }
+    .success { background: #059669; color: #fff; width: 100%; margin-top: 10px; }
+    .warn { background: #d97706; color: #fff; }
+    .danger { background: #dc2626; color: #fff; }
+    .muted { background: #e2e8f0; color: #0f172a; }
+    .status { margin-top: 8px; font-size: 13px; min-height: 18px; color: #1d4ed8; }
+    .dup { color: #b45309; font-weight: 600; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border-bottom: 1px solid #e2e8f0; padding: 6px; text-align: left; }
+    .wrap { max-height: 280px; overflow: auto; }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <strong>Kayıt: <span id="totalCount">0</span></strong>
+    <button class="muted" onclick="exportCSV()">Hızlı CSV Yedek</button>
+    <button class="warn" onclick="exportXLSX()">Şablon .XLSX İndir</button>
+    <button class="danger" onclick="clearAll()">DB Sıfırla</button>
+  </div>
+
+  <div class="card">
+    <details>
+      <summary style="font-weight:600; cursor:pointer;">API Anahtarı & Mevcut Excel Yükle</summary>
+      <label>Gemini API Key (cihazda saklanır)</label>
+      <input id="apiKey" type="password" placeholder="AIza..." />
+      <label>Mevcut .xlsx Dosyasını İçe Aktar (devam etmek için)</label>
+      <input id="importXlsx" type="file" accept=".xlsx" />
+    </details>
+  </div>
+
+  <div class="card">
+    <h3 style="margin:0 0 8px;">1. Künye Fotoğrafı Çek</h3>
+    <input id="photoInput" type="file" accept="image/*" capture="environment" />
+    <button class="primary" id="scanBtn" onclick="scanPhoto()">Fotoğraftan Oku ve Doldur</button>
+    <div id="status" class="status"></div>
+  </div>
+
+  <div class="card">
+    <h3 style="margin:0 0 4px;">2. Kontrol & Kaydet (Demirbaş boş kalır)</h3>
+    <div class="grid2">
+      <div><label>ISBN</label><input id="ISBN" inputmode="numeric" /></div>
+      <div><label>BaskiYili</label><input id="BaskiYili" inputmode="numeric" /></div>
+    </div>
+    <label>Baslik</label><input id="Baslik" />
+    <div class="grid2">
+      <div><label>BasimSayisi</label><input id="BasimSayisi" /></div>
+      <div><label>Yayinevi</label><input id="Yayinevi" /></div>
+    </div>
+    <button class="success" onclick="saveRecord()">IndexedDB’ye Kaydet</button>
+  </div>
+
+  <div class="card">
+    <h3 style="margin:0 0 8px;">Son Kayıtlar (ilk 50 gösterilir)</h3>
+    <div class="wrap">
+      <table>
+        <thead><tr><th>#</th><th>ISBN</th><th>Yıl</th><th>Başlık</th><th>Basım</th><th>Yayınevi</th><th>Sil</th></tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+  </div>
+
+<script>
+const HEADERS = ["ISBN", "Demirbas", "BaskiYili", "Baslik", "BasimSayisi", "Yayinevi"];
+const DB_NAME = "kutuphane_db_v1";
+const STORE = "books";
+let db, rows = [];
+
+const apiKeyEl = document.getElementById("apiKey");
+apiKeyEl.value = localStorage.getItem("gemini_api_key") || "";
+apiKeyEl.addEventListener("change", () => localStorage.setItem("gemini_api_key", apiKeyEl.value.trim()));
+
+function openDB() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const d = req.result;
+      if (!d.objectStoreNames.contains(STORE)) {
+        d.createObjectStore(STORE, { keyPath: "id", autoIncrement: true });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function loadAll() {
+  const tx = db.transaction(STORE, "readonly");
+  const req = tx.objectStore(STORE).getAll();
+  rows = await new Promise((res, rej) => { req.onsuccess = () => res(req.result); req.onerror = () => rej(req.error); });
+  render();
+}
+
+function render() {
+  document.getElementById("totalCount").textContent = rows.length;
+  const tb = document.getElementById("tbody");
+  const recent = rows.slice(-50).reverse();
+  tb.innerHTML = recent.map((r, idx) => `
+    <tr>
+      <td>${rows.length - idx}</td>
+      <td>${esc(r.ISBN)}</td>
+      <td>${esc(r.BaskiYili)}</td>
+      <td>${esc(r.Baslik)}</td>
+      <td>${esc(r.BasimSayisi)}</td>
+      <td>${esc(r.Yayinevi)}</td>
+      <td><button class="danger" style="padding:4px 8px;font-size:11px;" onclick="delRow(${r.id})">X</button></td>
+    </tr>
+  `).join("");
+}
+
+function esc(v) { return String(v || "").replace(/[&<>"']/g, m => ({'&':'&','<':'<','>':'>','"':'"',"'":'''}[m])); }
+
+async function resizeToJpegBase64(file, maxSide = 1600) {
+  const img = await createImageBitmap(file);
+  const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(img.width * scale);
+  canvas.height = Math.round(img.height * scale);
+  canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", 0.82).split(",")[1];
+}
+
+async function scanPhoto() {
+  const key = apiKeyEl.value.trim();
+  const file = document.getElementById("photoInput").files[0];
+  const status = document.getElementById("status");
+  if (!key) return alert("Önce menüden Gemini API Key gir.");
+  if (!file) return alert("Önce künye fotoğrafı çek.");
+
+  const btn = document.getElementById("scanBtn");
+  btn.disabled = true;
+  status.className = "status";
+  status.textContent = "Görüntü sıkıştırılıyor ve okunuyor...";
+
+  try {
+    const b64 = await resizeToJpegBase64(file);
+    const prompt = `Bu kitap künye sayfasından şu JSON alanlarını çıkar, yoksa boş string bırak:
+{"ISBN":"sadece rakam","BaskiYili":"4 haneli yıl","Baslik":"kitap adı","BasimSayisi":"ör: 1. basım","Yayinevi":"yayınevi adı"}
+Sadece geçerli JSON döndür.`;
+
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: "image/jpeg", data: b64 } }] }]
+        })
+      }
+    );
+    const data = await res.json();
+    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    const match = text.match(/\{[\s\S]*\}/);
+    if (!match) throw new Error("JSON ayrıştırılamadı");
+    const obj = JSON.parse(match[0]);
+
+    const isbn = String(obj.ISBN || "").replace(/\D/g, "");
+    document.getElementById("ISBN").value = isbn;
+    document.getElementById("BaskiYili").value = String(obj.BaskiYili || "").trim();
+    document.getElementById("Baslik").value = String(obj.Baslik || "").trim();
+    document.getElementById("BasimSayisi").value = String(obj.BasimSayisi || "").trim();
+    document.getElementById("Yayinevi").value = String(obj.Yayinevi || "").trim();
+
+    const exists = isbn && rows.some(r => r.ISBN === isbn);
+    if (exists) {
+      status.className = "status dup";
+      status.textContent = "Uyarı: Bu ISBN daha önce kaydedilmiş (aynı kitaptan birden fazla nüsha olabilir).";
+    } else {
+      status.textContent = "Okundu. Kontrol edip Kaydet’e bas.";
+    }
+  } catch (e) {
+    status.className = "status dup";
+    status.textContent = "Hata: " + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function saveRecord() {
+  const rec = {
+    ISBN: document.getElementById("ISBN").value.replace(/\D/g, ""),
+    Demirbas: "",
+    BaskiYili: document.getElementById("BaskiYili").value.trim(),
+    Baslik: document.getElementById("Baslik").value.trim(),
+    BasimSayisi: document.getElementById("BasimSayisi").value.trim(),
+    Yayinevi: document.getElementById("Yayinevi").value.trim()
+  };
+  if (!rec.Baslik && !rec.ISBN) return alert("En az Başlık veya ISBN olmalı.");
+  const tx = db.transaction(STORE, "readwrite");
+  tx.objectStore(STORE).add(rec);
+  await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+  ["ISBN","BaskiYili","Baslik","BasimSayisi","Yayinevi"].forEach(id => document.getElementById(id).value = "");
+  document.getElementById("photoInput").value = "";
+  await loadAll();
+}
+
+async function delRow(id) {
+  const tx = db.transaction(STORE, "readwrite");
+  tx.objectStore(STORE).delete(id);
+  await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+  await loadAll();
+}
+
+async function clearAll() {
+  if (!confirm("Tüm IndexedDB kayıtları silinsin mi? Önce yedek al.")) return;
+  const tx = db.transaction(STORE, "readwrite");
+  tx.objectStore(STORE).clear();
+  await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+  await loadAll();
+}
+
+function exportCSV() {
+  const lines = [HEADERS.join(",")];
+  rows.forEach(r => lines.push(HEADERS.map(h => `"${String(r[h] || "").replace(/"/g, '""')}"`).join(",")));
+  const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `kutuphane_yedek_${rows.length}.csv`;
+  a.click();
+}
+
+function exportXLSX() {
+  const data = rows.map(r => HEADERS.map(h => r[h] || ""));
+  const ws = XLSX.utils.aoa_to_sheet([HEADERS, ...data]);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Sayfa1");
+  XLSX.writeFile(wb, `kutuphane_sablon_${rows.length}.xlsx`);
+}
+
+document.getElementById("importXlsx").addEventListener("change", async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const wb = XLSX.read(await f.arrayBuffer(), { type: "array" });
+  const ws = wb.Sheets["Sayfa1"] || wb.Sheets[wb.SheetNames[0]];
+  const list = XLSX.utils.sheet_to_json(ws, { defval: "" });
+  const tx = db.transaction(STORE, "readwrite");
+  const store = tx.objectStore(STORE);
+  list.forEach(item => {
+    const rec = {};
+    HEADERS.forEach(h => rec[h] = String(item[h] || "").trim());
+    if (HEADERS.some(h => rec[h])) store.add(rec);
+  });
+  await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+  await loadAll();
+});
+
+(async () => { db = await openDB(); await loadAll(); })();
+</script>
+</body>
+</html>
