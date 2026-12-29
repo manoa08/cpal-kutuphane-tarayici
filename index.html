@@ -102,34 +102,37 @@ function openDB() {
 async function loadAll() {
   const tx = db.transaction(STORE, "readonly");
   const req = tx.objectStore(STORE).getAll();
-  rows = await new Promise((res, rej) => { req.onsuccess = () => res(req.result); req.onerror = () => rej(req.error); });
+  rows = await new Promise((res, rej) => {
+    req.onsuccess = () => res(req.result);
+    req.onerror = () => rej(req.error);
+  });
   render();
 }
 
 function esc(v) {
   return String(v || "")
-    .replace(/&/g, "&")
-    .replace(/</g, "<")
-    .replace(/>/g, ">")
-    .replace(/"/g, """)
-    .replace(/'/g, "'");
+    .split("&").join("&")
+    .split("<").join("<")
+    .split(">").join(">")
+    .split('"').join(""")
+    .split("'").join("'");
 }
 
 function render() {
   document.getElementById("totalCount").textContent = rows.length;
   const tb = document.getElementById("tbody");
   const recent = rows.slice(-50).reverse();
-  tb.innerHTML = recent.map((r, idx) => `
-    <tr>
-      <td>${rows.length - idx}</td>
-      <td>${esc(r.ISBN)}</td>
-      <td>${esc(r.BaskiYili)}</td>
-      <td>${esc(r.Baslik)}</td>
-      <td>${esc(r.BasimSayisi)}</td>
-      <td>${esc(r.Yayinevi)}</td>
-      <td><button class="danger" style="padding:4px 8px;font-size:11px;" onclick="delRow(${r.id})">X</button></td>
-    </tr>
-  `).join("");
+  tb.innerHTML = recent.map((r, idx) =>
+    "<tr>" +
+      "<td>" + (rows.length - idx) + "</td>" +
+      "<td>" + esc(r.ISBN) + "</td>" +
+      "<td>" + esc(r.BaskiYili) + "</td>" +
+      "<td>" + esc(r.Baslik) + "</td>" +
+      "<td>" + esc(r.BasimSayisi) + "</td>" +
+      "<td>" + esc(r.Yayinevi) + "</td>" +
+      '<td><button class="danger" style="padding:4px 8px;font-size:11px;" onclick="delRow(' + r.id + ')">X</button></td>' +
+    "</tr>"
+  ).join("");
 }
 
 async function resizeToJpegBase64(file, maxSide = 1600) {
@@ -156,26 +159,22 @@ async function scanPhoto() {
 
   try {
     const b64 = await resizeToJpegBase64(file);
-    const prompt = `Bu kitap künye sayfasından şu JSON alanlarını çıkar, yoksa boş string bırak:
-{"ISBN":"sadece rakam","BaskiYili":"4 haneli yıl","Baslik":"kitap adı","BasimSayisi":"ör: 1. basım","Yayinevi":"yayınevi adı"}
-Sadece geçerli JSON döndür.`;
+    const prompt = 'Bu kitap künye sayfasından şu JSON alanlarını çıkar, yoksa boş string bırak: {"ISBN":"sadece rakam","BaskiYili":"4 haneli yıl","Baslik":"kitap adı","BasimSayisi":"ör: 1. basım","Yayinevi":"yayınevi adı"} Sadece geçerli JSON döndür.';
 
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`,
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + encodeURIComponent(key),
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: "image/jpeg", data: b64 } }] }]
+          contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: file.type || "image/jpeg", data: b64 } }] }]
         })
       }
     );
     const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data?.error?.message || `HTTP ${res.status}`);
-    }
+    if (!res.ok) throw new Error((data && data.error && data.error.message) || ("HTTP " + res.status));
 
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    const text = (data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts && data.candidates[0].content.parts[0] && data.candidates[0].content.parts[0].text) || "";
     const match = text.match(/\{[\s\S]*\}/);
     if (!match) throw new Error("JSON ayrıştırılamadı");
     const obj = JSON.parse(match[0]);
@@ -188,12 +187,10 @@ Sadece geçerli JSON döndür.`;
     document.getElementById("Yayinevi").value = String(obj.Yayinevi || "").trim();
 
     const exists = isbn && rows.some(r => r.ISBN === isbn);
-    if (exists) {
-      status.className = "status dup";
-      status.textContent = "Uyarı: Bu ISBN daha önce kaydedilmiş (aynı kitaptan birden fazla nüsha olabilir).";
-    } else {
-      status.textContent = "Okundu. Kontrol edip Kaydet’e bas.";
-    }
+    status.className = exists ? "status dup" : "status";
+    status.textContent = exists
+      ? "Uyarı: Bu ISBN daha önce kaydedilmiş (aynı kitaptan birden fazla nüsha olabilir)."
+      : "Okundu. Kontrol edip Kaydet’e bas.";
   } catch (e) {
     status.className = "status dup";
     status.textContent = "Hata: " + e.message;
@@ -215,7 +212,7 @@ async function saveRecord() {
   const tx = db.transaction(STORE, "readwrite");
   tx.objectStore(STORE).add(rec);
   await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
-  ["ISBN","BaskiYili","Baslik","BasimSayisi","Yayinevi"].forEach(id => document.getElementById(id).value = "");
+  ["ISBN", "BaskiYili", "Baslik", "BasimSayisi", "Yayinevi"].forEach(id => { document.getElementById(id).value = ""; });
   document.getElementById("photoInput").value = "";
   await loadAll();
 }
@@ -237,11 +234,11 @@ async function clearAll() {
 
 function exportCSV() {
   const lines = [HEADERS.join(",")];
-  rows.forEach(r => lines.push(HEADERS.map(h => `"${String(r[h] || "").replace(/"/g, '""')}"`).join(",")));
+  rows.forEach(r => lines.push(HEADERS.map(h => '"' + String(r[h] || "").split('"').join('""') + '"').join(",")));
   const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = `kutuphane_yedek_${rows.length}.csv`;
+  a.download = "kutuphane_yedek_" + rows.length + ".csv";
   a.click();
 }
 
@@ -250,7 +247,7 @@ function exportXLSX() {
   const ws = XLSX.utils.aoa_to_sheet([HEADERS, ...data]);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Sayfa1");
-  XLSX.writeFile(wb, `kutuphane_sablon_${rows.length}.xlsx`);
+  XLSX.writeFile(wb, "kutuphane_sablon_" + rows.length + ".xlsx");
 }
 
 document.getElementById("importXlsx").addEventListener("change", async (e) => {
@@ -263,7 +260,7 @@ document.getElementById("importXlsx").addEventListener("change", async (e) => {
   const store = tx.objectStore(STORE);
   list.forEach(item => {
     const rec = {};
-    HEADERS.forEach(h => rec[h] = String(item[h] || "").trim());
+    HEADERS.forEach(h => { rec[h] = String(item[h] || "").trim(); });
     if (HEADERS.some(h => rec[h])) store.add(rec);
   });
   await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
