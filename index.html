@@ -13,12 +13,14 @@
     .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
     label { display: block; font-size: 12px; color: #475569; margin-top: 8px; }
     input { width: 100%; box-sizing: border-box; padding: 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 15px; }
-    button { padding: 12px 14px; border: 0; border-radius: 10px; font-size: 15px; font-weight: 600; cursor: pointer; }
+    button { padding: 10px 12px; border: 0; border-radius: 10px; font-size: 14px; font-weight: 600; cursor: pointer; }
     .primary { background: #2563eb; color: #fff; width: 100%; margin-top: 10px; }
+    .secondary { background: #334155; color: #fff; width: 100%; margin-top: 8px; }
     .success { background: #059669; color: #fff; width: 100%; margin-top: 10px; }
     .warn { background: #d97706; color: #fff; }
     .danger { background: #dc2626; color: #fff; }
     .muted { background: #e2e8f0; color: #0f172a; }
+    .rowBtns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
     .status { margin-top: 8px; font-size: 13px; min-height: 18px; color: #1d4ed8; }
     .dup { color: #b45309; font-weight: 600; }
     table { width: 100%; border-collapse: collapse; font-size: 12px; }
@@ -45,23 +47,47 @@
   </div>
 
   <div class="card">
+    <h3 style="margin:0 0 6px;">Demirbaş Kuyruğu (Etikette Tam Barkod, Kayıtta Son Sayı)</h3>
+    <div class="grid2">
+      <div>
+        <label for="dbPrefix">Ön Ek (Referans)</label>
+        <input id="dbPrefix" value="255.7.2/12/" />
+      </div>
+      <div>
+        <label for="dbRange">Başlangıç–Bitiş veya Liste</label>
+        <input id="dbRange" placeholder="61265044-61265067" />
+      </div>
+    </div>
+    <div class="rowBtns">
+      <button type="button" class="muted" id="dbLoadBtn">Kuyruğu Yükle</button>
+      <button type="button" class="muted" id="dbApplyNextBtn">Sıradakini Yaz</button>
+      <button type="button" class="warn" id="dbSkipBtn">Atla</button>
+      <button type="button" class="muted" id="dbUndoBtn">Geri Al</button>
+      <span id="dbQueueStatus" style="font-size:13px; color:#475569;">Sıradaki: - | Kalan: 0</span>
+    </div>
+  </div>
+
+  <div class="card">
     <h3 style="margin:0 0 8px;">1. Künye Fotoğrafı Çek</h3>
     <input id="photoInput" type="file" accept="image/*" />
     <button class="primary" id="scanBtn" onclick="scanPhoto()">Fotoğraftan Oku ve Doldur</button>
+    <input id="extraPhotoInput" type="file" accept="image/*" style="display:none;" />
+    <button class="secondary" type="button" id="completeMissingBtn">2. Fotoğrafla Eksik Alanları Tamamla</button>
     <div id="status" class="status"></div>
   </div>
 
   <div class="card">
-    <h3 style="margin:0 0 4px;">2. Kontrol & Kaydet (Demirbaş boş kalır)</h3>
+    <h3 style="margin:0 0 4px;">2. Kontrol & Kaydet</h3>
     <div class="grid2">
       <div><label>ISBN</label><input id="ISBN" inputmode="numeric" /></div>
+      <div><label>Demirbas (Son Sayı)</label><input id="Demirbas" inputmode="numeric" /></div>
+    </div>
+    <div class="grid2">
       <div><label>BaskiYili</label><input id="BaskiYili" inputmode="numeric" /></div>
+      <div><label>BasimSayisi</label><input id="BasimSayisi" /></div>
     </div>
     <label>Baslik</label><input id="Baslik" />
-    <div class="grid2">
-      <div><label>BasimSayisi</label><input id="BasimSayisi" /></div>
-      <div><label>Yayinevi</label><input id="Yayinevi" /></div>
-    </div>
+    <label>Yayinevi</label><input id="Yayinevi" />
     <button class="success" onclick="saveRecord()">IndexedDB’ye Kaydet</button>
   </div>
 
@@ -69,7 +95,7 @@
     <h3 style="margin:0 0 8px;">Son Kayıtlar (ilk 50 gösterilir)</h3>
     <div class="wrap">
       <table>
-        <thead><tr><th>#</th><th>ISBN</th><th>Yıl</th><th>Başlık</th><th>Basım</th><th>Yayınevi</th><th>Sil</th></tr></thead>
+        <thead><tr><th>#</th><th>ISBN</th><th>Demirbaş</th><th>Yıl</th><th>Başlık</th><th>Basım</th><th>Yayınevi</th><th>Sil</th></tr></thead>
         <tbody id="tbody"></tbody>
       </table>
     </div>
@@ -79,6 +105,8 @@
 const HEADERS = ["ISBN", "Demirbas", "BaskiYili", "Baslik", "BasimSayisi", "Yayinevi"];
 const DB_NAME = "kutuphane_db_v1";
 const STORE = "books";
+const DB_QUEUE_KEY = "cpal_demirbas_queue_v1";
+const DB_PREFIX_KEY = "cpal_demirbas_prefix_v1";
 let db, rows = [];
 
 const apiKeyEl = document.getElementById("apiKey");
@@ -111,11 +139,11 @@ async function loadAll() {
 
 function esc(v) {
   return String(v || "")
-    .split("&").join("&")
-    .split("<").join("<")
-    .split(">").join(">")
-    .split('"').join("&quot;")
-    .split("'").join("'");
+    .replace(/&/g, "&")
+    .replace(/</g, "<")
+    .replace(/>/g, ">")
+    .replace(/"/g, """)
+    .replace(/'/g, "'");
 }
 
 function render() {
@@ -126,6 +154,7 @@ function render() {
     "<tr>" +
       "<td>" + (rows.length - idx) + "</td>" +
       "<td>" + esc(r.ISBN) + "</td>" +
+      "<td>" + esc(r.Demirbas) + "</td>" +
       "<td>" + esc(r.BaskiYili) + "</td>" +
       "<td>" + esc(r.Baslik) + "</td>" +
       "<td>" + esc(r.BasimSayisi) + "</td>" +
@@ -133,6 +162,75 @@ function render() {
       '<td><button class="danger" style="padding:4px 8px;font-size:11px;" onclick="delRow(' + r.id + ')">X</button></td>' +
     "</tr>"
   ).join("");
+}
+
+function extractDemirbasSuffix(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  const parts = s.split("/").filter(Boolean);
+  const last = parts[parts.length - 1] || s;
+  const digits = last.match(/\d+/g);
+  return digits ? digits[digits.length - 1] : last;
+}
+
+function parseDemirbasQueue(inputText) {
+  const raw = String(inputText || "").trim();
+  if (!raw) return [];
+  const rangeMatch = raw.match(/^(\d+)\s*[-–]\s*(\d+)$/);
+  if (rangeMatch) {
+    const start = Number(rangeMatch[1]);
+    const end = Number(rangeMatch[2]);
+    const padLen = rangeMatch[1].length;
+    if (Number.isFinite(start) && Number.isFinite(end) && end >= start && (end - start) <= 5000) {
+      const list = [];
+      for (let n = start; n <= end; n++) list.push(String(n).padStart(padLen, "0"));
+      return list;
+    }
+  }
+  return raw.split(/[\r\n,;]+/).map(x => extractDemirbasSuffix(x)).filter(Boolean);
+}
+
+function loadDbQueueState() {
+  try {
+    const q = JSON.parse(localStorage.getItem(DB_QUEUE_KEY) || "[]");
+    return Array.isArray(q) ? q : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveDbQueueState(queue) {
+  localStorage.setItem(DB_QUEUE_KEY, JSON.stringify(queue));
+  renderDbQueueStatus(queue);
+}
+
+function renderDbQueueStatus(queue = loadDbQueueState()) {
+  const prefix = (document.getElementById("dbPrefix")?.value || "").trim();
+  const next = queue[0] || "-";
+  const preview = next !== "-" ? `${prefix}${next} → ${next}` : "-";
+  const el = document.getElementById("dbQueueStatus");
+  if (el) el.textContent = `Sıradaki: ${preview} | Kalan: ${queue.length}`;
+}
+
+function applyNextDemirbasToInput(forceOverwrite = false) {
+  const dbInput = document.getElementById("Demirbas");
+  if (!dbInput) return "";
+  if (!forceOverwrite && dbInput.value.trim()) return dbInput.value.trim();
+  const queue = loadDbQueueState();
+  if (!queue.length) return "";
+  const nextVal = extractDemirbasSuffix(queue[0]);
+  dbInput.value = nextVal;
+  return nextVal;
+}
+
+function consumeCurrentDemirbas(usedValue) {
+  const target = extractDemirbasSuffix(usedValue || document.getElementById("Demirbas")?.value);
+  const queue = loadDbQueueState();
+  if (!queue.length) return;
+  const idx = target ? queue.indexOf(target) : 0;
+  if (idx >= 0) queue.splice(idx, 1);
+  else queue.shift();
+  saveDbQueueState(queue);
 }
 
 async function resizeToJpegBase64(file, maxSide = 1120) {
@@ -145,6 +243,51 @@ async function resizeToJpegBase64(file, maxSide = 1120) {
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
   img.close?.();
   return canvas.toDataURL("image/jpeg", 0.7).split(",")[1];
+}
+
+async function requestGeminiFieldsFromFile(file) {
+  const key = apiKeyEl.value.trim();
+  if (!key) throw new Error("Önce menüden Gemini API Key gir.");
+  const b64 = await resizeToJpegBase64(file);
+  const prompt = 'Bu kitap künye/kapak fotoğrafından şu JSON alanlarını çıkar, yoksa boş string bırak: {"ISBN":"sadece rakam","BaskiYili":"4 haneli yıl","Baslik":"kitap adı","BasimSayisi":"ör: 1. basım","Yayinevi":"yayınevi adı"} Sadece geçerli JSON döndür.';
+  const res = await fetch(
+    "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + encodeURIComponent(key),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: "image/jpeg", data: b64 } }] }],
+        generationConfig: { responseMimeType: "application/json", maxOutputTokens: 300 }
+      })
+    }
+  );
+  const data = await res.json();
+  if (!res.ok) throw new Error((data && data.error && data.error.message) || ("HTTP " + res.status));
+  const parts = (data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
+  const text = parts.map(p => p.text || "").join("").trim();
+  const cleaned = text.replace(/^```json\s*/i, "").replace(/^```\s*/i, "").replace(/\s*```$/i, "").trim();
+  const match = cleaned.match(/\{[\s\S]*\}/);
+  if (!match) throw new Error("JSON ayrıştırılamadı");
+  return JSON.parse(match[0]);
+}
+
+function mergeMissingFields(obj) {
+  const normalized = {
+    ISBN: String((obj && obj.ISBN) || "").replace(/\D/g, ""),
+    BaskiYili: String((obj && obj.BaskiYili) || "").trim(),
+    Baslik: String((obj && obj.Baslik) || "").trim(),
+    BasimSayisi: String((obj && obj.BasimSayisi) || "").trim(),
+    Yayinevi: String((obj && obj.Yayinevi) || "").trim()
+  };
+  const filled = [];
+  for (const [id, val] of Object.entries(normalized)) {
+    const el = document.getElementById(id);
+    if (el && !el.value.trim() && val) {
+      el.value = val;
+      filled.push(id);
+    }
+  }
+  return filled;
 }
 
 async function scanPhoto() {
@@ -160,33 +303,14 @@ async function scanPhoto() {
   status.textContent = "Görüntü sıkıştırılıyor ve okunuyor...";
 
   try {
-    const b64 = await resizeToJpegBase64(file);
-    const prompt = 'Bu kitap künye sayfasından şu JSON alanlarını çıkar, yoksa boş string bırak: {"ISBN":"sadece rakam","BaskiYili":"4 haneli yıl","Baslik":"kitap adı","BasimSayisi":"ör: 1. basım","Yayinevi":"yayınevi adı"} Sadece geçerli JSON döndür.';
-
-    const res = await fetch(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + encodeURIComponent(key),
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: file.type || "image/jpeg", data: b64 } }] }]
-        })
-      }
-    );
-    const data = await res.json();
-    if (!res.ok) throw new Error((data && data.error && data.error.message) || ("HTTP " + res.status));
-
-    const text = (data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts && data.candidates[0].content.parts[0] && data.candidates[0].content.parts[0].text) || "";
-    const match = text.match(/\{[\s\S]*\}/);
-    if (!match) throw new Error("JSON ayrıştırılamadı");
-    const obj = JSON.parse(match[0]);
-
+    const obj = await requestGeminiFieldsFromFile(file);
     const isbn = String(obj.ISBN || "").replace(/\D/g, "");
     document.getElementById("ISBN").value = isbn;
     document.getElementById("BaskiYili").value = String(obj.BaskiYili || "").trim();
     document.getElementById("Baslik").value = String(obj.Baslik || "").trim();
     document.getElementById("BasimSayisi").value = String(obj.BasimSayisi || "").trim();
     document.getElementById("Yayinevi").value = String(obj.Yayinevi || "").trim();
+    applyNextDemirbasToInput(false);
 
     const exists = isbn && rows.some(r => r.ISBN === isbn);
     status.className = exists ? "status dup" : "status";
@@ -202,20 +326,27 @@ async function scanPhoto() {
 }
 
 async function saveRecord() {
+  const demirbasVal = extractDemirbasSuffix(document.getElementById("Demirbas").value);
   const rec = {
     ISBN: document.getElementById("ISBN").value.replace(/\D/g, ""),
-    Demirbas: "",
+    Demirbas: demirbasVal,
     BaskiYili: document.getElementById("BaskiYili").value.trim(),
     Baslik: document.getElementById("Baslik").value.trim(),
     BasimSayisi: document.getElementById("BasimSayisi").value.trim(),
     Yayinevi: document.getElementById("Yayinevi").value.trim()
   };
   if (!rec.Baslik && !rec.ISBN) return alert("En az Başlık veya ISBN olmalı.");
+
   const tx = db.transaction(STORE, "readwrite");
   tx.objectStore(STORE).add(rec);
   await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
-  ["ISBN", "BaskiYili", "Baslik", "BasimSayisi", "Yayinevi"].forEach(id => { document.getElementById(id).value = ""; });
+
+  ["ISBN", "Demirbas", "BaskiYili", "Baslik", "BasimSayisi", "Yayinevi"].forEach(id => {
+    document.getElementById(id).value = "";
+  });
   document.getElementById("photoInput").value = "";
+  consumeCurrentDemirbas(demirbasVal);
+  applyNextDemirbasToInput(true);
   await loadAll();
 }
 
@@ -267,6 +398,60 @@ document.getElementById("importXlsx").addEventListener("change", async (e) => {
   });
   await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
   await loadAll();
+});
+
+window.addEventListener("DOMContentLoaded", () => {
+  const prefixEl = document.getElementById("dbPrefix");
+  const savedPrefix = localStorage.getItem(DB_PREFIX_KEY);
+  if (savedPrefix !== null) prefixEl.value = savedPrefix;
+  prefixEl.addEventListener("input", () => {
+    localStorage.setItem(DB_PREFIX_KEY, prefixEl.value);
+    renderDbQueueStatus();
+  });
+
+  document.getElementById("dbLoadBtn").addEventListener("click", () => {
+    saveDbQueueState(parseDemirbasQueue(document.getElementById("dbRange").value));
+    applyNextDemirbasToInput(true);
+  });
+  document.getElementById("dbApplyNextBtn").addEventListener("click", () => applyNextDemirbasToInput(true));
+  document.getElementById("dbSkipBtn").addEventListener("click", () => {
+    consumeCurrentDemirbas(loadDbQueueState()[0] || "");
+    applyNextDemirbasToInput(true);
+  });
+  document.getElementById("dbUndoBtn").addEventListener("click", () => {
+    const currentVal = extractDemirbasSuffix(document.getElementById("Demirbas").value);
+    if (!currentVal) return;
+    const queue = loadDbQueueState();
+    if (!queue.includes(currentVal)) {
+      queue.unshift(currentVal);
+      saveDbQueueState(queue);
+    }
+  });
+
+  const extraInput = document.getElementById("extraPhotoInput");
+  document.getElementById("completeMissingBtn").addEventListener("click", () => extraInput.click());
+  extraInput.addEventListener("change", async () => {
+    const file = extraInput.files && extraInput.files[0];
+    if (!file) return;
+    const status = document.getElementById("status");
+    try {
+      status.className = "status";
+      status.textContent = "Eksik alanlar için 2. fotoğraf okunuyor...";
+      const obj = await requestGeminiFieldsFromFile(file);
+      const filled = mergeMissingFields(obj);
+      status.textContent = filled.length
+        ? "Tamamlandı: " + filled.join(", ") + " dolduruldu."
+        : "2. fotoğrafta boş alanlara uygun yeni veri bulunamadı.";
+    } catch (err) {
+      status.className = "status dup";
+      status.textContent = "Hata: " + err.message;
+    } finally {
+      extraInput.value = "";
+    }
+  });
+
+  renderDbQueueStatus();
+  applyNextDemirbasToInput(false);
 });
 
 (async () => { db = await openDB(); await loadAll(); })();
