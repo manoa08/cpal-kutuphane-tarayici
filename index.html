@@ -1,45 +1,319 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kütüphane 2900+ Stabil Tarayıcı</title>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 12px; background: #f1f5f9; color: #0f172a; }
+    .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: #0f172a; color: #fff; padding: 12px 14px; border-radius: 12px; margin-bottom: 12px; }
+    .bar strong { font-size: 16px; margin-right: auto; }
+    .card { background: #fff; padding: 14px; border-radius: 12px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    label { display: block; font-size: 12px; color: #475569; margin-top: 8px; }
+    input { width: 100%; box-sizing: border-box; padding: 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 15px; }
+    button { padding: 10px 12px; border: 0; border-radius: 10px; font-size: 14px; font-weight: 600; cursor: pointer; }
+    .primary { background: #2563eb; color: #fff; width: 100%; margin-top: 10px; }
+    .secondary { background: #334155; color: #fff; width: 100%; margin-top: 8px; }
+    .success { background: #059669; color: #fff; width: 100%; margin-top: 10px; }
+    .warn { background: #d97706; color: #fff; }
+    .danger { background: #dc2626; color: #fff; }
+    .muted { background: #e2e8f0; color: #0f172a; }
+    .rowBtns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
+    .status { margin-top: 8px; font-size: 13px; min-height: 18px; color: #1d4ed8; word-break: break-word; }
+    .dup { color: #b45309; font-weight: 600; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border-bottom: 1px solid #e2e8f0; padding: 6px; text-align: left; }
+    .wrap { max-height: 280px; overflow: auto; }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <strong>Kayıt: <span id="totalCount">0</span></strong>
+    <button class="muted" onclick="exportCSV()">Hızlı CSV Yedek</button>
+    <button class="warn" onclick="exportXLSX()">Şablon .XLSX İndir</button>
+    <button class="danger" onclick="clearAll()">DB Sıfırla</button>
+  </div>
+
+  <div class="card">
+    <details>
+      <summary style="font-weight:600; cursor:pointer;">API Anahtarı & Mevcut Excel Yükle</summary>
+      <label>Gemini API Key (cihazda saklanır)</label>
+      <input id="apiKey" type="password" placeholder="AIza..." />
+      <label>Mevcut .xlsx Dosyasını İçe Aktar (devam etmek için)</label>
+      <input id="importXlsx" type="file" accept=".xlsx" />
+    </details>
+  </div>
+
+  <div class="card">
+    <h3 style="margin:0 0 6px;">Demirbaş Kuyruğu (Etikette Tam Barkod, Kayıtta Son Sayı)</h3>
+    <div class="grid2">
+      <div>
+        <label for="dbPrefix">Ön Ek (Referans)</label>
+        <input id="dbPrefix" value="255.7.2/12/" />
+      </div>
+      <div>
+        <label for="dbRange">Başlangıç–Bitiş veya Liste</label>
+        <input id="dbRange" placeholder="61265044-61265067" />
+      </div>
+    </div>
+    <div class="rowBtns">
+      <button type="button" class="muted" id="dbLoadBtn">Kuyruğu Yükle</button>
+      <button type="button" class="muted" id="dbApplyNextBtn">Sıradakini Yaz</button>
+      <button type="button" class="warn" id="dbSkipBtn">Atla</button>
+      <button type="button" class="muted" id="dbUndoBtn">Geri Al</button>
+      <span id="dbQueueStatus" style="font-size:13px; color:#475569;">Sıradaki: - | Kalan: 0</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3 style="margin:0 0 8px;">1. Künye Fotoğrafı Çek</h3>
+    <input id="photoInput" type="file" accept="image/*" />
+    <button class="primary" id="scanBtn" onclick="scanPhoto()">Fotoğraftan Oku ve Doldur</button>
+    <input id="extraPhotoInput" type="file" accept="image/*" style="display:none;" />
+    <button class="secondary" type="button" id="completeMissingBtn">2. Fotoğrafla Eksik Alanları Tamamla</button>
+    <div id="status" class="status"></div>
+  </div>
+
+  <div class="card">
+    <h3 style="margin:0 0 4px;">2. Kontrol & Kaydet</h3>
+    <div class="grid2">
+      <div><label>ISBN</label><input id="ISBN" inputmode="numeric" /></div>
+      <div><label>Demirbas (Son Sayı)</label><input id="Demirbas" inputmode="numeric" /></div>
+    </div>
+    <div class="grid2">
+      <div><label>BaskiYili</label><input id="BaskiYili" inputmode="numeric" /></div>
+      <div><label>BasimSayisi</label><input id="BasimSayisi" /></div>
+    </div>
+    <label>Baslik</label><input id="Baslik" />
+    <label>Yayinevi</label><input id="Yayinevi" />
+    <button class="success" onclick="saveRecord()">IndexedDB’ye Kaydet</button>
+  </div>
+
+  <div class="card">
+    <h3 style="margin:0 0 8px;">Son Kayıtlar (ilk 50 gösterilir)</h3>
+    <div class="wrap">
+      <table>
+        <thead><tr><th>#</th><th>ISBN</th><th>Demirbaş</th><th>Yıl</th><th>Başlık</th><th>Basım</th><th>Yayınevi</th><th>Sil</th></tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+  </div>
+
+<script>
+function showStatus(msg, isDup = false) {
+  const s = document.getElementById("status");
+  if (!s) return;
+  s.className = isDup ? "status dup" : "status";
+  s.textContent = msg;
+}
+window.addEventListener("error", (e) => showStatus("JS Hatası: " + e.message, true));
+window.addEventListener("unhandledrejection", (e) => showStatus("Söz Hatası: " + (e.reason?.message || e.reason), true));
+
+const HEADERS = ["ISBN", "Demirbas", "BaskiYili", "Baslik", "BasimSayisi", "Yayinevi"];
+const DB_NAME = "kutuphane_db_v1";
+const STORE = "books";
+const DB_QUEUE_KEY = "cpal_demirbas_queue_v1";
+const DB_PREFIX_KEY = "cpal_demirbas_prefix_v1";
+let db, rows = [];
+
+const apiKeyEl = document.getElementById("apiKey");
+apiKeyEl.value = localStorage.getItem("gemini_api_key") || "";
+apiKeyEl.addEventListener("change", () => localStorage.setItem("gemini_api_key", apiKeyEl.value.trim()));
+apiKeyEl.addEventListener("input", () => localStorage.setItem("gemini_api_key", apiKeyEl.value.trim()));
+
+function getApiKey() {
+  return (apiKeyEl.value || localStorage.getItem("gemini_api_key") || "").trim();
+}
+
+function openDB() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const d = req.result;
+      if (!d.objectStoreNames.contains(STORE)) {
+        d.createObjectStore(STORE, { keyPath: "id", autoIncrement: true });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function loadAll() {
+  const tx = db.transaction(STORE, "readonly");
+  const req = tx.objectStore(STORE).getAll();
+  rows = await new Promise((res, rej) => {
+    req.onsuccess = () => res(req.result);
+    req.onerror = () => rej(req.error);
+  });
+  render();
+}
+
+function esc(v) {
+  return String(v || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function render() {
+  document.getElementById("totalCount").textContent = rows.length;
+  const tb = document.getElementById("tbody");
+  const recent = rows.slice(-50).reverse();
+  tb.innerHTML = recent.map((r, idx) =>
+    "<tr>" +
+      "<td>" + (rows.length - idx) + "</td>" +
+      "<td>" + esc(r.ISBN) + "</td>" +
+      "<td>" + esc(r.Demirbas) + "</td>" +
+      "<td>" + esc(r.BaskiYili) + "</td>" +
+      "<td>" + esc(r.Baslik) + "</td>" +
+      "<td>" + esc(r.BasimSayisi) + "</td>" +
+      "<td>" + esc(r.Yayinevi) + "</td>" +
+      '<td><button class="danger" style="padding:4px 8px;font-size:11px;" onclick="delRow(' + r.id + ')">X</button></td>' +
+    "</tr>"
+  ).join("");
+}
+
+function extractDemirbasSuffix(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  const parts = s.split("/").filter(Boolean);
+  const last = parts[parts.length - 1] || s;
+  const digits = last.match(/\d+/g);
+  return digits ? digits[digits.length - 1] : last;
+}
+
+function parseDemirbasQueue(inputText) {
+  const raw = String(inputText || "").trim();
+  if (!raw) return [];
+  const rangeMatch = raw.match(/^(\d+)\s*[-–]\s*(\d+)$/);
+  if (rangeMatch) {
+    const start = Number(rangeMatch[1]);
+    const end = Number(rangeMatch[2]);
+    const padLen = rangeMatch[1].length;
+    if (Number.isFinite(start) && Number.isFinite(end) && end >= start && (end - start) <= 5000) {
+      const list = [];
+      for (let n = start; n <= end; n++) list.push(String(n).padStart(padLen, "0"));
+      return list;
+    }
+  }
+  return raw.split(/[\r\n,;]+/).map(x => extractDemirbasSuffix(x)).filter(Boolean);
+}
+
+function loadDbQueueState() {
+  try {
+    const q = JSON.parse(localStorage.getItem(DB_QUEUE_KEY) || "[]");
+    return Array.isArray(q) ? q : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveDbQueueState(queue) {
+  localStorage.setItem(DB_QUEUE_KEY, JSON.stringify(queue));
+  renderDbQueueStatus(queue);
+}
+
+function renderDbQueueStatus(queue = loadDbQueueState()) {
+  const prefix = (document.getElementById("dbPrefix")?.value || "").trim();
+  const next = queue[0] || "-";
+  const preview = next !== "-" ? `${prefix}${next} → ${next}` : "-";
+  const el = document.getElementById("dbQueueStatus");
+  if (el) el.textContent = `Sıradaki: ${preview} | Kalan: ${queue.length}`;
+}
+
+function applyNextDemirbasToInput(forceOverwrite = false) {
+  const dbInput = document.getElementById("Demirbas");
+  if (!dbInput) return "";
+  if (!forceOverwrite && dbInput.value.trim()) return dbInput.value.trim();
+  const queue = loadDbQueueState();
+  if (!queue.length) return "";
+  const nextVal = extractDemirbasSuffix(queue[0]);
+  dbInput.value = nextVal;
+  return nextVal;
+}
+
+function consumeCurrentDemirbas(usedValue) {
+  const target = extractDemirbasSuffix(usedValue || document.getElementById("Demirbas")?.value);
+  const queue = loadDbQueueState();
+  if (!queue.length) return;
+  const idx = target ? queue.indexOf(target) : 0;
+  if (idx >= 0) queue.splice(idx, 1);
+  else queue.shift();
+  saveDbQueueState(queue);
+}
+
+async function resizeToJpegBase64(file, maxSide = 1120) {
+  if (typeof createImageBitmap === "function") {
+    const img = await createImageBitmap(file);
+    const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.width * scale));
+    canvas.height = Math.max(1, Math.round(img.height * scale));
+    const ctx = canvas.getContext("2d", { alpha: false });
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    img.close?.();
+    return canvas.toDataURL("image/jpeg", 0.7).split(",")[1];
+  }
+  const dataUrl = await new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(r.result);
+    r.onerror = () => rej(r.error);
+    r.readAsDataURL(file);
+  });
+  return String(dataUrl).split(",")[1] || "";
+}
+
 async function requestGeminiFieldsFromFile(file) {
   const key = getApiKey();
   if (!key) throw new Error("API Key boş. Menüyü açıp yapıştır.");
-  showStatus("1/3 Görüntü sıkıştırılıyor...", false);
   const b64 = await resizeToJpegBase64(file);
-
   const prompt = 'Bu kitap künye/kapak fotoğrafından şu JSON alanlarını çıkar, yoksa boş string bırak: {"ISBN":"sadece rakam","BaskiYili":"4 haneli yıl","Baslik":"kitap adı","BasimSayisi":"ör: 1. basım","Yayinevi":"yayınevi adı"} Sadece geçerli JSON döndür.';
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 25000);
-
-  showStatus("2/3 Gemini yanıtı bekleniyor...", false);
-  let res, data;
-  try {
-    res = await fetch(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + encodeURIComponent(key),
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: controller.signal,
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: "image/jpeg", data: b64 } }] }],
-          generationConfig: { responseMimeType: "application/json", maxOutputTokens: 300 }
-        })
-      }
-    );
-    data = await res.json();
-  } finally {
-    clearTimeout(timer);
-  }
-
+  const res = await fetch(
+    "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + encodeURIComponent(key),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: "image/jpeg", data: b64 } }] }],
+        generationConfig: { responseMimeType: "application/json", maxOutputTokens: 300 }
+      })
+    }
+  );
+  const data = await res.json();
   if (!res.ok) throw new Error((data && data.error && data.error.message) || ("HTTP " + res.status));
   const parts = (data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
   const text = parts.map(p => p.text || "").join("").trim();
   const cleaned = text.replace(/^```json\s*/i, "").replace(/^```\s*/i, "").replace(/\s*```$/i, "").trim();
   const match = cleaned.match(/\{[\s\S]*\}/);
-  if (!match) throw new Error("JSON ayrıştırılamadı: " + text.slice(0, 80));
+  if (!match) throw new Error("JSON ayrıştırılamadı");
   return JSON.parse(match[0]);
 }
 
+function mergeMissingFields(obj) {
+  const normalized = {
+    ISBN: String((obj && obj.ISBN) || "").replace(/\D/g, ""),
+    BaskiYili: String((obj && obj.BaskiYili) || "").trim(),
+    Baslik: String((obj && obj.Baslik) || "").trim(),
+    BasimSayisi: String((obj && obj.BasimSayisi) || "").trim(),
+    Yayinevi: String((obj && obj.Yayinevi) || "").trim()
+  };
+  const filled = [];
+  for (const [id, val] of Object.entries(normalized)) {
+    const el = document.getElementById(id);
+    if (el && !el.value.trim() && val) {
+      el.value = val;
+      filled.push(id);
+    }
+  }
+  return filled;
+}
+
 async function scanPhoto() {
-  showStatus("Buton basıldı...", false);
   const key = getApiKey();
   const file = document.getElementById("photoInput").files[0];
   if (!key) { showStatus("API Key boş. Menüyü açıp yapıştır.", true); return; }
@@ -47,6 +321,7 @@ async function scanPhoto() {
 
   const btn = document.getElementById("scanBtn");
   btn.disabled = true;
+  showStatus("Görüntü sıkıştırılıyor ve okunuyor...", false);
 
   try {
     const obj = await requestGeminiFieldsFromFile(file);
@@ -62,13 +337,146 @@ async function scanPhoto() {
     showStatus(
       exists
         ? "Uyarı: Bu ISBN daha önce kaydedilmiş (aynı kitaptan birden fazla nüsha olabilir)."
-        : "3/3 Okundu. Kontrol edip Kaydet’e bas.",
+        : "Okundu. Kontrol edip Kaydet’e bas.",
       exists
     );
   } catch (e) {
-    const msg = e && e.name === "AbortError" ? "Zaman aşımı (25 sn). Ağ/fotoğrafı kontrol et." : (e && e.message ? e.message : e);
-    showStatus("Hata: " + msg, true);
+    showStatus("Hata: " + (e && e.message ? e.message : e), true);
   } finally {
     btn.disabled = false;
   }
 }
+
+async function saveRecord() {
+  const demirbasVal = extractDemirbasSuffix(document.getElementById("Demirbas").value);
+  const rec = {
+    ISBN: document.getElementById("ISBN").value.replace(/\D/g, ""),
+    Demirbas: demirbasVal,
+    BaskiYili: document.getElementById("BaskiYili").value.trim(),
+    Baslik: document.getElementById("Baslik").value.trim(),
+    BasimSayisi: document.getElementById("BasimSayisi").value.trim(),
+    Yayinevi: document.getElementById("Yayinevi").value.trim()
+  };
+  if (!rec.Baslik && !rec.ISBN) return alert("En az Başlık veya ISBN olmalı.");
+
+  const tx = db.transaction(STORE, "readwrite");
+  tx.objectStore(STORE).add(rec);
+  await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+
+  ["ISBN", "Demirbas", "BaskiYili", "Baslik", "BasimSayisi", "Yayinevi"].forEach(id => {
+    document.getElementById(id).value = "";
+  });
+  document.getElementById("photoInput").value = "";
+  consumeCurrentDemirbas(demirbasVal);
+  applyNextDemirbasToInput(true);
+  await loadAll();
+}
+
+async function delRow(id) {
+  const tx = db.transaction(STORE, "readwrite");
+  tx.objectStore(STORE).delete(id);
+  await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+  await loadAll();
+}
+
+async function clearAll() {
+  if (!confirm("Tüm IndexedDB kayıtları silinsin mi? Önce yedek al.")) return;
+  const tx = db.transaction(STORE, "readwrite");
+  tx.objectStore(STORE).clear();
+  await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+  await loadAll();
+}
+
+function exportCSV() {
+  const lines = [HEADERS.join(",")];
+  rows.forEach(r => lines.push(HEADERS.map(h => '"' + String(r[h] || "").split('"').join('""') + '"').join(",")));
+  const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "kutuphane_yedek_" + rows.length + ".csv";
+  a.click();
+}
+
+function exportXLSX() {
+  const data = rows.map(r => HEADERS.map(h => r[h] || ""));
+  const ws = XLSX.utils.aoa_to_sheet([HEADERS, ...data]);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Sayfa1");
+  XLSX.writeFile(wb, "kutuphane_sablon_" + rows.length + ".xlsx");
+}
+
+document.getElementById("importXlsx").addEventListener("change", async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const wb = XLSX.read(await f.arrayBuffer(), { type: "array" });
+  const ws = wb.Sheets["Sayfa1"] || wb.Sheets[wb.SheetNames[0]];
+  const list = XLSX.utils.sheet_to_json(ws, { defval: "" });
+  const tx = db.transaction(STORE, "readwrite");
+  const store = tx.objectStore(STORE);
+  list.forEach(item => {
+    const rec = {};
+    HEADERS.forEach(h => { rec[h] = String(item[h] || "").trim(); });
+    if (HEADERS.some(h => rec[h])) store.add(rec);
+  });
+  await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+  await loadAll();
+});
+
+window.addEventListener("DOMContentLoaded", () => {
+  const prefixEl = document.getElementById("dbPrefix");
+  const savedPrefix = localStorage.getItem(DB_PREFIX_KEY);
+  if (savedPrefix !== null) prefixEl.value = savedPrefix;
+  prefixEl.addEventListener("input", () => {
+    localStorage.setItem(DB_PREFIX_KEY, prefixEl.value);
+    renderDbQueueStatus();
+  });
+
+  document.getElementById("dbLoadBtn").addEventListener("click", () => {
+    saveDbQueueState(parseDemirbasQueue(document.getElementById("dbRange").value));
+    applyNextDemirbasToInput(true);
+  });
+  document.getElementById("dbApplyNextBtn").addEventListener("click", () => applyNextDemirbasToInput(true));
+  document.getElementById("dbSkipBtn").addEventListener("click", () => {
+    consumeCurrentDemirbas(loadDbQueueState()[0] || "");
+    applyNextDemirbasToInput(true);
+  });
+  document.getElementById("dbUndoBtn").addEventListener("click", () => {
+    const currentVal = extractDemirbasSuffix(document.getElementById("Demirbas").value);
+    if (!currentVal) return;
+    const queue = loadDbQueueState();
+    if (!queue.includes(currentVal)) {
+      queue.unshift(currentVal);
+      saveDbQueueState(queue);
+    }
+  });
+
+  const extraInput = document.getElementById("extraPhotoInput");
+  document.getElementById("completeMissingBtn").addEventListener("click", () => extraInput.click());
+  extraInput.addEventListener("change", async () => {
+    const file = extraInput.files && extraInput.files[0];
+    if (!file) return;
+    try {
+      showStatus("Eksik alanlar için 2. fotoğraf okunuyor...", false);
+      const obj = await requestGeminiFieldsFromFile(file);
+      const filled = mergeMissingFields(obj);
+      showStatus(
+        filled.length
+          ? "Tamamlandı: " + filled.join(", ") + " dolduruldu."
+          : "2. fotoğrafta boş alanlara uygun yeni veri bulunamadı.",
+        false
+      );
+    } catch (err) {
+      showStatus("Hata: " + (err && err.message ? err.message : err), true);
+    } finally {
+      extraInput.value = "";
+    }
+  });
+
+  renderDbQueueStatus();
+  applyNextDemirbasToInput(false);
+});
+
+(async () => { db = await openDB(); await loadAll(); })();
+</script>
+</body>
+</html>
