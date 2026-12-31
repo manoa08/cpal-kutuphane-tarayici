@@ -13,6 +13,7 @@
     .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
     label { display: block; font-size: 12px; color: #475569; margin-top: 8px; }
     input { width: 100%; box-sizing: border-box; padding: 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 15px; }
+    input.req-err { border-color: #dc2626; background: #fef2f2; }
     button { padding: 10px 12px; border: 0; border-radius: 10px; font-size: 14px; font-weight: 600; cursor: pointer; }
     .primary { background: #2563eb; color: #fff; width: 100%; margin-top: 10px; }
     .secondary { background: #334155; color: #fff; width: 100%; margin-top: 8px; }
@@ -80,8 +81,8 @@
   <div class="card">
     <h3 style="margin:0 0 4px;">2. Kontrol & Kaydet</h3>
     <div class="grid2">
-      <div><label>ISBN</label><input id="ISBN" inputmode="numeric" /></div>
-      <div><label>Demirbas (Son Sayı)</label><input id="Demirbas" inputmode="numeric" /></div>
+      <div><label>ISBN *</label><input id="ISBN" inputmode="text" placeholder="10 veya 13 hane" /></div>
+      <div><label>Demirbas (Son Sayı) *</label><input id="Demirbas" inputmode="numeric" /></div>
     </div>
     <div class="grid2">
       <div><label>BaskiYili</label><input id="BaskiYili" inputmode="numeric" /></div>
@@ -127,6 +128,13 @@ apiKeyEl.addEventListener("input", () => localStorage.setItem("gemini_api_key", 
 
 function getApiKey() {
   return (apiKeyEl.value || localStorage.getItem("gemini_api_key") || "").trim();
+}
+
+function clearRequiredMarks() {
+  ["ISBN", "Demirbas"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.classList.remove("req-err");
+  });
 }
 
 function openDB() {
@@ -187,6 +195,25 @@ function extractDemirbasSuffix(raw) {
   const last = parts[parts.length - 1] || s;
   const digits = last.match(/\d+/g);
   return digits ? digits[digits.length - 1] : "";
+}
+
+function normalizeIsbnInput(raw) {
+  return String(raw || "").toUpperCase().replace(/[^0-9X]/g, "");
+}
+
+function checkIsbnStatus(raw) {
+  const cleaned = normalizeIsbnInput(raw);
+  if (!cleaned) return { isbn: "", level: "empty", message: "" };
+  if (cleaned.length === 10 || cleaned.length === 13) {
+    return { isbn: cleaned, level: "ok", message: "" };
+  }
+  if (cleaned.length === 9) {
+    return { isbn: cleaned, level: "warn", message: "Uyarı: ISBN 9 haneli (eksik hane veya X düşmüş olabilir)." };
+  }
+  if (cleaned.length === 14) {
+    return { isbn: cleaned, level: "warn", message: "Uyarı: ISBN 14 haneli (fazladan 1 rakam girmiş olabilir)." };
+  }
+  return { isbn: cleaned, level: "warn", message: "Uyarı: ISBN " + cleaned.length + " haneli (10 veya 13 hane beklenir)." };
 }
 
 function parseDemirbasQueue(inputText) {
@@ -275,7 +302,7 @@ async function requestGeminiFieldsFromFile(file) {
   showStatus("1/3 Görüntü sıkıştırılıyor...", false);
   const b64 = await resizeToJpegBase64(file);
 
-  const prompt = 'Bu kitap künye/kapak ve/veya yapıştırılmış demirbaş etiketi fotoğrafından şu JSON alanlarını çıkar, yoksa boş string bırak: {"ISBN":"sadece rakam","Demirbas":"etiketteki demirbaş/barkod numarasının son sayısı (ör: 255.7.2/12/61265044 ise 61265044)","BaskiYili":"4 haneli yıl","Baslik":"kitap adı","BasimSayisi":"ör: 1. basım","Yayinevi":"yayınevi adı"} Sadece geçerli JSON döndür.';
+  const prompt = 'Bu kitap künye/kapak ve/veya yapıştırılmış demirbaş etiketi fotoğrafından şu JSON alanlarını çıkar, yoksa boş string bırak: {"ISBN":"10 veya 13 haneli ISBN (ISBN-10 sonundaki X korunur)","Demirbas":"etiketteki demirbaş/barkod numarasının son sayısı (ör: 255.7.2/12/61265044 ise 61265044)","BaskiYili":"4 haneli yıl","Baslik":"kitap adı","BasimSayisi":"ör: 1. basım","Yayinevi":"yayınevi adı"} Sadece geçerli JSON döndür.';
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 25000);
@@ -310,8 +337,9 @@ async function requestGeminiFieldsFromFile(file) {
 }
 
 function mergeMissingFields(obj) {
+  const isbnInfo = checkIsbnStatus(obj && obj.ISBN);
   const normalized = {
-    ISBN: String((obj && obj.ISBN) || "").replace(/\D/g, ""),
+    ISBN: isbnInfo.isbn,
     Demirbas: extractDemirbasSuffix(obj && obj.Demirbas),
     BaskiYili: String((obj && obj.BaskiYili) || "").trim(),
     Baslik: String((obj && obj.Baslik) || "").trim(),
@@ -326,10 +354,11 @@ function mergeMissingFields(obj) {
       filled.push(id);
     }
   }
-  return filled;
+  return { filled, isbnInfo };
 }
 
 async function scanPhoto() {
+  clearRequiredMarks();
   showStatus("Buton basıldı...", false);
   const key = getApiKey();
   const file = document.getElementById("photoInput").files[0];
@@ -341,10 +370,10 @@ async function scanPhoto() {
 
   try {
     const obj = await requestGeminiFieldsFromFile(file);
-    const isbn = String(obj.ISBN || "").replace(/\D/g, "");
+    const isbnInfo = checkIsbnStatus(obj.ISBN);
     const demirbasFromPhoto = extractDemirbasSuffix(obj.Demirbas);
 
-    document.getElementById("ISBN").value = isbn;
+    document.getElementById("ISBN").value = isbnInfo.isbn;
     document.getElementById("BaskiYili").value = String(obj.BaskiYili || "").trim();
     document.getElementById("Baslik").value = String(obj.Baslik || "").trim();
     document.getElementById("BasimSayisi").value = String(obj.BasimSayisi || "").trim();
@@ -357,11 +386,14 @@ async function scanPhoto() {
     }
 
     const dupDb = demirbasFromPhoto && rows.some(r => r.Demirbas === demirbasFromPhoto);
-    const dupIsbn = isbn && rows.some(r => r.ISBN === isbn);
-    if (dupDb) {
-      showStatus("Uyarı: " + demirbasFromPhoto + " demirbaş numarası zaten kayıtlı!", true);
-    } else if (dupIsbn) {
-      showStatus("Uyarı: Bu ISBN daha önce kaydedilmiş (farklı demirbaşla 2. nüsha olabilir).", true);
+    const dupIsbn = isbnInfo.isbn && rows.some(r => r.ISBN === isbnInfo.isbn);
+    const notes = [];
+    if (isbnInfo.level === "warn") notes.push(isbnInfo.message);
+    if (dupDb) notes.push(demirbasFromPhoto + " demirbaş numarası zaten kayıtlı!");
+    else if (dupIsbn) notes.push("Bu ISBN daha önce kaydedilmiş (farklı demirbaşla 2. nüsha olabilir).");
+
+    if (notes.length) {
+      showStatus("3/3 Okundu — " + notes.join(" | "), true);
     } else {
       showStatus("3/3 Okundu. Kontrol edip Kaydet’e bas.", false);
     }
@@ -374,6 +406,7 @@ async function scanPhoto() {
 }
 
 function editRow(id) {
+  clearRequiredMarks();
   const r = rows.find(x => x.id === id);
   if (!r) return;
   editingId = r.id;
@@ -396,6 +429,7 @@ function resetEditMode() {
 }
 
 function cancelEdit() {
+  clearRequiredMarks();
   ["ISBN", "Demirbas", "BaskiYili", "Baslik", "BasimSayisi", "Yayinevi"].forEach(id => {
     document.getElementById(id).value = "";
   });
@@ -420,16 +454,32 @@ function isDuplicateRecord(rec, ignoreId = null) {
 }
 
 async function saveRecord() {
+  clearRequiredMarks();
   const demirbasVal = extractDemirbasSuffix(document.getElementById("Demirbas").value);
+  const isbnInfo = checkIsbnStatus(document.getElementById("ISBN").value);
+
+  const missing = [];
+  if (!isbnInfo.isbn) {
+    missing.push("ISBN");
+    document.getElementById("ISBN").classList.add("req-err");
+  }
+  if (!demirbasVal) {
+    missing.push("Demirbas");
+    document.getElementById("Demirbas").classList.add("req-err");
+  }
+  if (missing.length) {
+    showStatus("Zorunlu alan eksik: " + missing.join(" ve ") + " doldurulmalı.", true);
+    return;
+  }
+
   const rec = {
-    ISBN: document.getElementById("ISBN").value.replace(/\D/g, ""),
+    ISBN: isbnInfo.isbn,
     Demirbas: demirbasVal,
     BaskiYili: document.getElementById("BaskiYili").value.trim(),
     Baslik: document.getElementById("Baslik").value.trim(),
     BasimSayisi: document.getElementById("BasimSayisi").value.trim(),
     Yayinevi: document.getElementById("Yayinevi").value.trim()
   };
-  if (!rec.Baslik && !rec.ISBN) return alert("En az Başlık veya ISBN olmalı.");
 
   if (isDuplicateRecord(rec, editingId)) {
     showStatus("Engellendi: Bu demirbaş veya aynı kitap kaydı zaten mevcut.", true);
@@ -451,13 +501,14 @@ async function saveRecord() {
   document.getElementById("photoInput").value = "";
   resetEditMode();
 
+  const warnText = isbnInfo.level === "warn" ? " — " + isbnInfo.message : "";
   if (!wasEditing) {
     consumeCurrentDemirbas(demirbasVal);
     applyNextDemirbasToInput(false);
-    showStatus("Kaydedildi.", false);
+    showStatus("Kaydedildi." + warnText, isbnInfo.level === "warn");
   } else {
     applyNextDemirbasToInput(false);
-    showStatus("Kayıt güncellendi.", false);
+    showStatus("Kayıt güncellendi." + warnText, isbnInfo.level === "warn");
   }
   await loadAll();
 }
@@ -550,12 +601,13 @@ window.addEventListener("DOMContentLoaded", () => {
     try {
       showStatus("Eksik alanlar için 2. fotoğraf okunuyor...", false);
       const obj = await requestGeminiFieldsFromFile(file);
-      const filled = mergeMissingFields(obj);
+      const { filled, isbnInfo } = mergeMissingFields(obj);
+      const warnText = isbnInfo.level === "warn" ? " | " + isbnInfo.message : "";
       showStatus(
         filled.length
-          ? "Tamamlandı: " + filled.join(", ") + " dolduruldu."
-          : "2. fotoğrafta boş alanlara uygun yeni veri bulunamadı.",
-        false
+          ? "Tamamlandı: " + filled.join(", ") + " dolduruldu." + warnText
+          : "2. fotoğrafta boş alanlara uygun yeni veri bulunamadı." + warnText,
+        isbnInfo.level === "warn"
       );
     } catch (err) {
       showStatus("Hata: " + (err && err.message ? err.message : err), true);
