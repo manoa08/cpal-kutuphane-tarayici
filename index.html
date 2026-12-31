@@ -21,7 +21,7 @@
     .danger { background: #dc2626; color: #fff; }
     .muted { background: #e2e8f0; color: #0f172a; }
     .rowBtns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
-    .status { margin-top: 8px; font-size: 13px; min-height: 18px; color: #1d4ed8; }
+    .status { margin-top: 8px; font-size: 13px; min-height: 18px; color: #1d4ed8; word-break: break-word; }
     .dup { color: #b45309; font-weight: 600; }
     table { width: 100%; border-collapse: collapse; font-size: 12px; }
     th, td { border-bottom: 1px solid #e2e8f0; padding: 6px; text-align: left; }
@@ -102,6 +102,15 @@
   </div>
 
 <script>
+function showStatus(msg, isDup = false) {
+  const s = document.getElementById("status");
+  if (!s) return;
+  s.className = isDup ? "status dup" : "status";
+  s.textContent = msg;
+}
+window.addEventListener("error", (e) => showStatus("JS Hatası: " + e.message, true));
+window.addEventListener("unhandledrejection", (e) => showStatus("Söz Hatası: " + (e.reason?.message || e.reason), true));
+
 const HEADERS = ["ISBN", "Demirbas", "BaskiYili", "Baslik", "BasimSayisi", "Yayinevi"];
 const DB_NAME = "kutuphane_db_v1";
 const STORE = "books";
@@ -112,6 +121,11 @@ let db, rows = [];
 const apiKeyEl = document.getElementById("apiKey");
 apiKeyEl.value = localStorage.getItem("gemini_api_key") || "";
 apiKeyEl.addEventListener("change", () => localStorage.setItem("gemini_api_key", apiKeyEl.value.trim()));
+apiKeyEl.addEventListener("input", () => localStorage.setItem("gemini_api_key", apiKeyEl.value.trim()));
+
+function getApiKey() {
+  return (apiKeyEl.value || localStorage.getItem("gemini_api_key") || "").trim();
+}
 
 function openDB() {
   return new Promise((resolve, reject) => {
@@ -139,11 +153,11 @@ async function loadAll() {
 
 function esc(v) {
   return String(v || "")
-    .replace(/&/g, "&")
-    .replace(/</g, "<")
-    .replace(/>/g, ">")
-    .replace(/"/g, """)
-    .replace(/'/g, "'");
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 function render() {
@@ -234,20 +248,29 @@ function consumeCurrentDemirbas(usedValue) {
 }
 
 async function resizeToJpegBase64(file, maxSide = 1120) {
-  const img = await createImageBitmap(file);
-  const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(img.width * scale));
-  canvas.height = Math.max(1, Math.round(img.height * scale));
-  const ctx = canvas.getContext("2d", { alpha: false });
-  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  img.close?.();
-  return canvas.toDataURL("image/jpeg", 0.7).split(",")[1];
+  if (typeof createImageBitmap === "function") {
+    const img = await createImageBitmap(file);
+    const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.width * scale));
+    canvas.height = Math.max(1, Math.round(img.height * scale));
+    const ctx = canvas.getContext("2d", { alpha: false });
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    img.close?.();
+    return canvas.toDataURL("image/jpeg", 0.7).split(",")[1];
+  }
+  const dataUrl = await new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(r.result);
+    r.onerror = () => rej(r.error);
+    r.readAsDataURL(file);
+  });
+  return String(dataUrl).split(",")[1] || "";
 }
 
 async function requestGeminiFieldsFromFile(file) {
-  const key = apiKeyEl.value.trim();
-  if (!key) throw new Error("Önce menüden Gemini API Key gir.");
+  const key = getApiKey();
+  if (!key) throw new Error("API Key boş. Menüyü açıp yapıştır.");
   const b64 = await resizeToJpegBase64(file);
   const prompt = 'Bu kitap künye/kapak fotoğrafından şu JSON alanlarını çıkar, yoksa boş string bırak: {"ISBN":"sadece rakam","BaskiYili":"4 haneli yıl","Baslik":"kitap adı","BasimSayisi":"ör: 1. basım","Yayinevi":"yayınevi adı"} Sadece geçerli JSON döndür.';
   const res = await fetch(
@@ -291,16 +314,14 @@ function mergeMissingFields(obj) {
 }
 
 async function scanPhoto() {
-  const key = apiKeyEl.value.trim();
+  const key = getApiKey();
   const file = document.getElementById("photoInput").files[0];
-  const status = document.getElementById("status");
-  if (!key) return alert("Önce menüden Gemini API Key gir.");
-  if (!file) return alert("Önce künye fotoğrafı çek.");
+  if (!key) { showStatus("API Key boş. Menüyü açıp yapıştır.", true); return; }
+  if (!file) { showStatus("Önce künye fotoğrafı seç.", true); return; }
 
   const btn = document.getElementById("scanBtn");
   btn.disabled = true;
-  status.className = "status";
-  status.textContent = "Görüntü sıkıştırılıyor ve okunuyor...";
+  showStatus("Görüntü sıkıştırılıyor ve okunuyor...", false);
 
   try {
     const obj = await requestGeminiFieldsFromFile(file);
@@ -313,13 +334,14 @@ async function scanPhoto() {
     applyNextDemirbasToInput(false);
 
     const exists = isbn && rows.some(r => r.ISBN === isbn);
-    status.className = exists ? "status dup" : "status";
-    status.textContent = exists
-      ? "Uyarı: Bu ISBN daha önce kaydedilmiş (aynı kitaptan birden fazla nüsha olabilir)."
-      : "Okundu. Kontrol edip Kaydet’e bas.";
+    showStatus(
+      exists
+        ? "Uyarı: Bu ISBN daha önce kaydedilmiş (aynı kitaptan birden fazla nüsha olabilir)."
+        : "Okundu. Kontrol edip Kaydet’e bas.",
+      exists
+    );
   } catch (e) {
-    status.className = "status dup";
-    status.textContent = "Hata: " + e.message;
+    showStatus("Hata: " + (e && e.message ? e.message : e), true);
   } finally {
     btn.disabled = false;
   }
@@ -433,18 +455,18 @@ window.addEventListener("DOMContentLoaded", () => {
   extraInput.addEventListener("change", async () => {
     const file = extraInput.files && extraInput.files[0];
     if (!file) return;
-    const status = document.getElementById("status");
     try {
-      status.className = "status";
-      status.textContent = "Eksik alanlar için 2. fotoğraf okunuyor...";
+      showStatus("Eksik alanlar için 2. fotoğraf okunuyor...", false);
       const obj = await requestGeminiFieldsFromFile(file);
       const filled = mergeMissingFields(obj);
-      status.textContent = filled.length
-        ? "Tamamlandı: " + filled.join(", ") + " dolduruldu."
-        : "2. fotoğrafta boş alanlara uygun yeni veri bulunamadı.";
+      showStatus(
+        filled.length
+          ? "Tamamlandı: " + filled.join(", ") + " dolduruldu."
+          : "2. fotoğrafta boş alanlara uygun yeni veri bulunamadı.",
+        false
+      );
     } catch (err) {
-      status.className = "status dup";
-      status.textContent = "Hata: " + err.message;
+      showStatus("Hata: " + (err && err.message ? err.message : err), true);
     } finally {
       extraInput.value = "";
     }
